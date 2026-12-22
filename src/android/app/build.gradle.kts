@@ -21,7 +21,8 @@ plugins {
  * next 680 years.
  */
 val autoVersion = (((System.currentTimeMillis() / 1000) - 1451606400) / 10).toInt()
-val abiFilter = listOf("arm64-v8a", "x86_64")
+// Azahar Kids targets ARM tablets only. Pass -PkidsAbis=arm64-v8a,x86_64 to build for more ABIs.
+val abiFilter = (findProperty("kidsAbis") as String? ?: "arm64-v8a").split(",")
 
 val downloadedJniLibsPath = "${layout.buildDirectory.get().asFile.path}/downloadedJniLibs"
 
@@ -61,9 +62,9 @@ android {
     }
 
     defaultConfig {
-        // The application ID refers to Lime3DS to allow for
-        // the Play Store listing, which was originally set up for Lime3DS, to still be used.
-        applicationId = "org.azahar_emu.azahar"
+        // Differs from upstream so that this fork installs alongside the regular Azahar.
+        // Never change this: pinned home screen icons are tied to it.
+        applicationId = "org.azahar_emu.azahar.kids"
         minSdk = 29
         targetSdk = 37
         versionCode = autoVersion

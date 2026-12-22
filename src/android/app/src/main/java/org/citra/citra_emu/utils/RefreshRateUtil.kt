@@ -5,6 +5,7 @@
 package org.citra.citra_emu.utils
 import android.app.Activity
 import android.os.Build
+import kotlin.math.abs
 
 object RefreshRateUtil {
     // Since Android 15, the OS automatically runs apps categorized as games with a
@@ -36,7 +37,11 @@ object RefreshRateUtil {
 
             var newModeId: Int?
             if (sixtyHz) {
-                newModeId = supportedModes.firstOrNull { mode -> mode.refreshRate == 60f }?.modeId
+                // Panels often report values such as 60.000004 Hz, so pick the closest mode
+                // instead of requiring an exact match.
+                newModeId = supportedModes
+                    .filter { mode -> abs(mode.refreshRate - 60f) < 1f }
+                    .minByOrNull { mode -> abs(mode.refreshRate - 60f) }?.modeId
             } else {
                 // Set the preferred display mode to the one with the highest refresh rate
                 newModeId = maxRefreshRate.modeId
