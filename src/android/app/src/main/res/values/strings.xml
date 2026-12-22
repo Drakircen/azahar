@@ -699,6 +699,14 @@
     <string name="game_context_uninstall_updates">Uninstall Updates</string>
     <string name="shortcut">Shortcut</string>
     <string name="shortcut_name">Shortcut Name</string>
+    <string name="add_to_home_screen">Add to Home Screen</string>
+    <string name="shortcut_offer_title">Add new games to the home screen?</string>
+    <string name="shortcut_offer_add">Add</string>
+    <string name="shortcut_offer_skip">Not now</string>
+    <string name="shortcut_unsupported">This home screen does not support adding game icons</string>
+    <string name="shortcut_blocked_title">Allow home screen icons</string>
+    <string name="shortcut_blocked_message">The tablet did not add the icon. On Xiaomi and Redmi devices, open the app settings, tap \"Other permissions\", allow \"Home screen shortcuts\", then try again.</string>
+    <string name="shortcut_open_settings">Open settings</string>
     <string name="edit_icon">Edit icon</string>
     <string name="create_shortcut">Create Shortcut</string>
     <string name="shortcut_name_empty">Shortcut name cannot be empty</string>

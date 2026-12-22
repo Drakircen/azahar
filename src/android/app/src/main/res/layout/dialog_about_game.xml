@@ -168,17 +168,19 @@
                     app:icon="@drawable/ic_uninstall"
                     app:iconGravity="textStart" />
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/game_shortcut"
-                    style="@style/Widget.Material3.Button.IconButton.Filled.Tonal"
-                    android:layout_width="48dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:contentDescription="@string/shortcut"
-                    app:icon="@drawable/ic_shortcut"
-                    app:iconGravity="textStart" />
-
             </LinearLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/game_shortcut"
+                style="@style/Widget.Material3.Button.Icon"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/add_to_home_screen"
+                app:icon="@drawable/ic_shortcut"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@id/horizontal_layout" />
 
             <androidx.constraintlayout.helper.widget.Flow
                 android:id="@+id/horizontal_flow_2"
@@ -194,7 +196,7 @@
                 app:flow_wrapMode="chain"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/horizontal_layout" />
+                app:layout_constraintTop_toBottomOf="@+id/game_shortcut" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/application_settings"

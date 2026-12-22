@@ -41,6 +41,8 @@ import org.citra.citra_emu.features.settings.model.IntSetting
 import org.citra.citra_emu.features.updatechecker.UpdateChecker
 import org.citra.citra_emu.model.Game
 import org.citra.citra_emu.utils.BuildUtil
+import org.citra.citra_emu.utils.GameShortcutHelper
+import org.citra.citra_emu.utils.ShortcutPinner
 import org.citra.citra_emu.viewmodel.CompressProgressDialogViewModel
 import org.citra.citra_emu.viewmodel.GamesViewModel
 import org.citra.citra_emu.viewmodel.HomeViewModel
@@ -62,7 +64,13 @@ class GamesFragment : Fragment() {
     private var shouldCompress: Boolean = true
     private var pendingCompressInvocation: String? = null
 
+    private var shortcutOfferShowing = false
+    private val shortcutPinner by lazy { ShortcutPinner(requireActivity() as AppCompatActivity) }
+
     companion object {
+        private const val KEY_OFFERED_SHORTCUTS = "OfferedShortcuts"
+        private const val MAX_PRESELECTED_SHORTCUTS = 4
+
         fun doCompression(
             fragment: Fragment,
             gamesViewModel: GamesViewModel,
@@ -199,6 +207,9 @@ class GamesFragment : Fragment() {
                 repeatOnLifecycle(Lifecycle.State.RESUMED) {
                     gamesViewModel.isReloading.collect { isReloading ->
                         binding.swipeRefresh.isRefreshing = isReloading
+                        if (!isReloading) {
+                            offerHomeScreenIcons(gamesViewModel.games.value)
+                        }
                         if (gamesViewModel.games.value.isEmpty() && !isReloading) {
                             binding.noticeText.visibility = View.VISIBLE
                         } else {
@@ -235,6 +246,56 @@ class GamesFragment : Fragment() {
         }
 
         setInsets()
+    }
+
+    /**
+     * Offers to add icons to the home screen for games which haven't been offered before.
+     */
+    private fun offerHomeScreenIcons(games: List<Game>) {
+        val activity = requireActivity() as AppCompatActivity
+        if (shortcutOfferShowing || !GameShortcutHelper.isSupported(activity)) {
+            return
+        }
+        val preferences = PreferenceManager.getDefaultSharedPreferences(CitraApplication.appContext)
+        val offered = preferences.getStringSet(KEY_OFFERED_SHORTCUTS, emptySet())!!
+        val newGames = games.filter {
+            it.valid && !it.isSystemTitle &&
+                it.regions != getString(R.string.unsupported_encrypted) &&
+                GameShortcutHelper.shortcutId(it) !in offered &&
+                !GameShortcutHelper.isPinned(activity, it)
+        }
+        if (newGames.isEmpty()) {
+            return
+        }
+
+        // Preselect a few new games, but do not flood the home screen with an entire library
+        val checked = BooleanArray(newGames.size) { newGames.size <= MAX_PRESELECTED_SHORTCUTS }
+        fun markOffered() {
+            preferences.edit()
+                .putStringSet(
+                    KEY_OFFERED_SHORTCUTS,
+                    offered + newGames.map { GameShortcutHelper.shortcutId(it) }
+                )
+                .apply()
+        }
+
+        shortcutOfferShowing = true
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.shortcut_offer_title)
+            .setMultiChoiceItems(
+                newGames.map { it.title }.toTypedArray(),
+                checked
+            ) { _, index, isChecked -> checked[index] = isChecked }
+            .setPositiveButton(R.string.shortcut_offer_add) { _, _ ->
+                markOffered()
+                shortcutPinner.pin(
+                    newGames.filterIndexed { index, _ -> checked[index] }
+                        .map { ShortcutPinner.Request(it) }
+                )
+            }
+            .setNegativeButton(R.string.shortcut_offer_skip) { _, _ -> markOffered() }
+            .setOnDismissListener { shortcutOfferShowing = false }
+            .show()
     }
 
     private fun getMajorVersion(version: String): Int? = version.split('.')[0].toIntOrNull()

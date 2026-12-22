@@ -7,12 +7,7 @@ package org.citra.citra_emu.adapters
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.content.pm.ShortcutInfo
-import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.drawable.BitmapDrawable
-import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.SystemClock
 import android.text.TextUtils
@@ -25,8 +20,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.edit
-import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.ViewModelProvider
@@ -42,7 +35,6 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.citra.citra_emu.CitraApplication
@@ -60,7 +52,9 @@ import org.citra.citra_emu.model.Game
 import org.citra.citra_emu.utils.BuildUtil
 import org.citra.citra_emu.utils.FileUtil
 import org.citra.citra_emu.utils.GameIconUtils
+import org.citra.citra_emu.utils.GameShortcutHelper
 import org.citra.citra_emu.utils.Log
+import org.citra.citra_emu.utils.ShortcutPinner
 import org.citra.citra_emu.viewmodel.GamesViewModel
 
 class GameAdapter(
@@ -74,19 +68,67 @@ class GameAdapter(
     View.OnClickListener,
     View.OnLongClickListener {
     private var lastClickTime = 0L
-    private var imagePath: String? = null
+    private var shortcutPictureUri: Uri? = null
+    private var shortcutPicture: Bitmap? = null
+    private val shortcutPinner = ShortcutPinner(activity)
     private var dialogShortcutBinding: DialogShortcutBinding? = null
 
     private val preferences: SharedPreferences
         get() = PreferenceManager.getDefaultSharedPreferences(CitraApplication.appContext)
 
     fun handleShortcutImageResult(uri: Uri?) {
-        val path = uri?.toString()
-        if (path != null) {
-            imagePath = path
-            dialogShortcutBinding!!.imageScaleSwitch.isEnabled = imagePath != null
+        if (uri != null) {
+            shortcutPictureUri = uri
+            dialogShortcutBinding?.imageScaleSwitch?.isEnabled = true
             refreshShortcutDialogIcon()
         }
+    }
+
+    private fun showShortcutDialog(context: Context, game: Game) {
+        val dialogBinding = DialogShortcutBinding.inflate(activity.layoutInflater)
+        dialogShortcutBinding = dialogBinding
+        shortcutPictureUri = null
+        shortcutPicture = null
+
+        dialogBinding.shortcutNameInput.setText(game.title)
+        GameIconUtils.loadGameIcon(activity, game, dialogBinding.shortcutIcon)
+
+        dialogBinding.shortcutIcon.setOnClickListener {
+            openImageLauncher?.launch("image/*")
+        }
+        dialogBinding.imageScaleSwitch.setOnCheckedChangeListener { _, _ ->
+            refreshShortcutDialogIcon()
+        }
+
+        MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.add_to_home_screen)
+            .setView(dialogBinding.root)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val shortcutName = dialogBinding.shortcutNameInput.text.toString()
+                if (shortcutName.isEmpty()) {
+                    Toast.makeText(
+                        context,
+                        R.string.shortcut_name_empty,
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@setPositiveButton
+                }
+                shortcutPinner.pin(
+                    listOf(ShortcutPinner.Request(game, shortcutName, shortcutPicture))
+                )
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener { dialogShortcutBinding = null }
+            .show()
+    }
+
+    private fun refreshShortcutDialogIcon() {
+        val dialogBinding = dialogShortcutBinding ?: return
+        val uri = shortcutPictureUri ?: return
+        val picture =
+            GameShortcutHelper.loadPicture(uri, dialogBinding.imageScaleSwitch.isChecked) ?: return
+        shortcutPicture = picture
+        dialogBinding.shortcutIcon.setImageBitmap(picture)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): GameViewHolder {
@@ -560,73 +602,7 @@ class GameAdapter(
             }
 
         bottomSheetView.findViewById<MaterialButton>(R.id.game_shortcut).setOnClickListener {
-            val preferences = PreferenceManager.getDefaultSharedPreferences(context)
-
-            // Default to false for zoomed in shortcut icons
-            preferences.edit {
-                putBoolean(
-                    "shouldStretchIcon",
-                    false
-                )
-            }
-
-            dialogShortcutBinding = DialogShortcutBinding.inflate(activity.layoutInflater)
-
-            dialogShortcutBinding!!.shortcutNameInput.setText(game.title)
-            GameIconUtils.loadGameIcon(activity, game, dialogShortcutBinding!!.shortcutIcon)
-
-            dialogShortcutBinding!!.shortcutIcon.setOnClickListener {
-                openImageLauncher?.launch("image/*")
-            }
-
-            dialogShortcutBinding!!.imageScaleSwitch.setOnCheckedChangeListener { _, isChecked ->
-                preferences.edit {
-                    putBoolean(
-                        "shouldStretchIcon",
-                        isChecked
-                    )
-                }
-                refreshShortcutDialogIcon()
-            }
-
-            MaterialAlertDialogBuilder(context)
-                .setTitle(R.string.create_shortcut)
-                .setView(dialogShortcutBinding!!.root)
-                .setPositiveButton(android.R.string.ok) { _, _ ->
-                    val shortcutName = dialogShortcutBinding!!.shortcutNameInput.text.toString()
-                    if (shortcutName.isEmpty()) {
-                        Toast.makeText(
-                            context,
-                            R.string.shortcut_name_empty,
-                            Toast.LENGTH_LONG
-                        ).show()
-                        return@setPositiveButton
-                    }
-                    val iconBitmap =
-                        (dialogShortcutBinding!!.shortcutIcon.drawable as BitmapDrawable).bitmap
-                    val shortcutManager = activity.getSystemService(ShortcutManager::class.java)
-
-                    CoroutineScope(Dispatchers.IO).launch {
-                        val icon = Icon.createWithBitmap(iconBitmap)
-                        val shortcut = ShortcutInfo.Builder(context, shortcutName)
-                            .setShortLabel(shortcutName)
-                            .setIcon(icon)
-                            .setIntent(
-                                game.launchIntent.apply {
-                                    putExtra("launchedFromShortcut", true)
-                                }
-                            )
-                            .build()
-
-                        shortcutManager?.requestPinShortcut(shortcut, null)
-                        imagePath = null
-                    }
-                }
-                .setNegativeButton(android.R.string.cancel) { _, _ ->
-                    imagePath = null
-                }
-                .show()
-
+            showShortcutDialog(context, game)
             bottomSheetDialog.dismiss()
         }
 
@@ -750,47 +726,6 @@ class GameAdapter(
         bottomSheetBehavior.state = BottomSheetBehavior.STATE_EXPANDED
 
         bottomSheetDialog.show()
-    }
-
-    private fun refreshShortcutDialogIcon() {
-        if (imagePath != null) {
-            val originalBitmap = BitmapFactory.decodeStream(
-                CitraApplication.appContext.contentResolver.openInputStream(
-                    imagePath!!.toUri()
-                )
-            )
-            val scaledBitmap = {
-                val preferences =
-                    PreferenceManager.getDefaultSharedPreferences(CitraApplication.appContext)
-                if (preferences.getBoolean("shouldStretchIcon", true)) {
-                    // stretch to fit
-                    originalBitmap.scale(108, 108)
-                } else {
-                    // Zoom in to fit the bitmap while keeping the aspect ratio
-                    val width = originalBitmap.width
-                    val height = originalBitmap.height
-                    val targetSize = 108
-
-                    if (width > height) {
-                        // Landscape orientation
-                        val scaleFactor = targetSize.toFloat() / height
-                        val scaledWidth = (width * scaleFactor).toInt()
-                        val scaledBmp = originalBitmap.scale(scaledWidth, targetSize)
-
-                        val startX = (scaledWidth - targetSize) / 2
-                        Bitmap.createBitmap(scaledBmp, startX, 0, targetSize, targetSize)
-                    } else {
-                        val scaleFactor = targetSize.toFloat() / width
-                        val scaledHeight = (height * scaleFactor).toInt()
-                        val scaledBmp = originalBitmap.scale(targetSize, scaledHeight)
-
-                        val startY = (scaledHeight - targetSize) / 2
-                        Bitmap.createBitmap(scaledBmp, 0, startY, targetSize, targetSize)
-                    }
-                }
-            }()
-            dialogShortcutBinding!!.shortcutIcon.setImageBitmap(scaledBitmap)
-        }
     }
 
     private class DiffCallback : DiffUtil.ItemCallback<Game>() {
