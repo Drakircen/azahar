@@ -43,6 +43,7 @@ import org.citra.citra_emu.features.settings.model.IntSetting
 import org.citra.citra_emu.features.settings.utils.SettingsFile
 import org.citra.citra_emu.fragments.EmulationFragment
 import org.citra.citra_emu.fragments.MessageDialogFragment
+import org.citra.citra_emu.kids.KidMode
 import org.citra.citra_emu.model.Game
 import org.citra.citra_emu.ui.main.MainActivity
 import org.citra.citra_emu.utils.BuildUtil
@@ -118,8 +119,7 @@ class EmulationActivity : AppCompatActivity() {
 
         // Block orientation until emulation is ready to prevent unneccesary
         // surface recreation until the renderer is ready.
-        isRotationBlocked = true
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
+        blockRotation()
 
         super.onCreate(savedInstanceState)
 
@@ -148,17 +148,7 @@ class EmulationActivity : AppCompatActivity() {
         // Set these options now so that the SurfaceView the game renders into is the right size.
         enableFullscreenImmersive()
 
-        // Override Citra core INI with the one set by our in game menu
-        val displayRotation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            display.rotation
-        } else {
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay.rotation
-        }
-        NativeLibrary.swapScreens(
-            EmulationMenuSettings.swapScreens,
-            displayRotation
-        )
+        applyScreenSwap(game)
 
         EmulationLifecycleUtil.addShutdownHook(onShutdown)
 
@@ -186,8 +176,7 @@ class EmulationActivity : AppCompatActivity() {
         NativeLibrary.playTimeManagerStop()
 
         isEmulationReady = false
-        isRotationBlocked = true
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
+        blockRotation()
         emulationViewModel.setEmulationStarted(false)
 
         processGame = GameHelper.getGameFromIntent(this, intent)
@@ -198,6 +187,7 @@ class EmulationActivity : AppCompatActivity() {
             NativeLibrary.playTimeManagerStart(game.titleId)
         }
 
+        applyScreenSwap(game)
         enableFullscreenImmersive()
 
         val navHostFragment =
@@ -240,6 +230,44 @@ class EmulationActivity : AppCompatActivity() {
                     gameId
                 )
             }
+        }
+
+        if (game != null) {
+            if (KidMode.isEnabled) {
+                KidMode.applyLayout(game, KidMode.getProfile(game).layout)
+            } else {
+                KidMode.restoreLayout(game)
+            }
+        }
+    }
+
+    private fun applyScreenSwap(game: Game?) {
+        val isSwapped = if (game != null && KidMode.isEnabled) {
+            KidMode.isSwapped(KidMode.getProfile(game).layout)
+        } else {
+            // Override Citra core INI with the one set by our in game menu
+            EmulationMenuSettings.swapScreens
+        }
+        setScreensSwapped(isSwapped)
+    }
+
+    fun setScreensSwapped(isSwapped: Boolean) {
+        val displayRotation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display.rotation
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.rotation
+        }
+        NativeLibrary.swapScreens(isSwapped, displayRotation)
+    }
+
+    private fun blockRotation() {
+        isRotationBlocked = true
+        // Kid mode is always in landscape, and turning it upside down doesn't replace the surface
+        requestedOrientation = if (KidMode.isEnabled) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_LOCKED
         }
     }
 
@@ -396,7 +424,11 @@ class EmulationActivity : AppCompatActivity() {
     }
 
     fun applyOrientationSettings() {
-        requestedOrientation = CitraSettings.activeSettings.get(IntSetting.ORIENTATION_OPTION)
+        requestedOrientation = if (KidMode.isEnabled) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            CitraSettings.activeSettings.get(IntSetting.ORIENTATION_OPTION)
+        }
     }
 
     // Gets button presses

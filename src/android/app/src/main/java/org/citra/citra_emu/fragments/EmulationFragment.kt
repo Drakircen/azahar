@@ -71,6 +71,8 @@ import org.citra.citra_emu.features.settings.model.CitraSettings
 import org.citra.citra_emu.features.settings.model.IntSetting
 import org.citra.citra_emu.features.settings.ui.SettingsActivity
 import org.citra.citra_emu.features.settings.utils.SettingsFile
+import org.citra.citra_emu.kids.KidControls
+import org.citra.citra_emu.kids.KidMode
 import org.citra.citra_emu.model.Game
 import org.citra.citra_emu.utils.DirectoryInitialization
 import org.citra.citra_emu.utils.DirectoryInitialization.DirectoryInitializationState
@@ -102,6 +104,16 @@ class EmulationFragment :
 
     private lateinit var game: Game
     private lateinit var screenAdjustmentUtil: ScreenAdjustmentUtil
+
+    /** Only set in kid mode. */
+    private var kidControls: KidControls? = null
+
+    private val drawerLockMode: Int
+        get() = if (kidControls != null) {
+            DrawerLayout.LOCK_MODE_LOCKED_CLOSED
+        } else {
+            EmulationMenuSettings.drawerLockMode
+        }
 
     private val emulationViewModel: EmulationViewModel by activityViewModels()
     private val activeSettings get() = CitraSettings.activeSettings
@@ -198,6 +210,12 @@ class EmulationFragment :
         if (requireActivity().isFinishing) {
             return
         }
+        kidControls = if (KidMode.isEnabled) {
+            KidControls(emulationActivity, binding.kidOverlay, game)
+        } else {
+            null
+        }
+
         binding.surfaceEmulation.holder.addCallback(this)
         binding.doneControlConfig.setOnClickListener {
             binding.doneControlConfig.visibility = View.GONE
@@ -233,7 +251,7 @@ class EmulationFragment :
             }
 
             override fun onDrawerClosed(drawerView: View) {
-                binding.drawerLayout.setDrawerLockMode(EmulationMenuSettings.drawerLockMode)
+                binding.drawerLayout.setDrawerLockMode(drawerLockMode)
                 binding.surfaceInputOverlay.isClickable = true
                 binding.surfaceInputOverlay.isFocusable = true
                 binding.surfaceInputOverlay.isFocusableInTouchMode = true
@@ -492,16 +510,14 @@ class EmulationFragment :
                     emulationViewModel.emulationStarted.collectLatest { started ->
                         if (started) {
                             ViewUtils.hideView(binding.loadingIndicator)
-                            ViewUtils.showView(binding.surfaceInputOverlay)
+                            showControls()
                             binding.inGameMenu.menu.findItem(R.id.menu_emulation_savestates)
                                 .setVisible(NativeLibrary.getSavestateInfo() != null)
                             binding.inGameMenu.menu.findItem(
                                 R.id.menu_application_settings
                             ).isVisible =
                                 NativeLibrary.getRunningTitleId() != 0L
-                            binding.drawerLayout.setDrawerLockMode(
-                                EmulationMenuSettings.drawerLockMode
-                            )
+                            binding.drawerLayout.setDrawerLockMode(drawerLockMode)
                         }
                     }
                 }
@@ -512,6 +528,16 @@ class EmulationFragment :
     }
 
     fun isDrawerOpen(): Boolean = binding.drawerLayout.isOpen
+
+    private fun showControls() {
+        val controls = kidControls
+        if (controls != null) {
+            ViewUtils.showView(binding.kidOverlay)
+            controls.start()
+        } else {
+            ViewUtils.showView(binding.surfaceInputOverlay)
+        }
+    }
 
     private fun togglePause() {
         if (emulationState.isPaused) {
@@ -550,6 +576,7 @@ class EmulationFragment :
     }
 
     override fun onPause() {
+        kidControls?.release()
         if (NativeLibrary.isRunning()) {
             emulationState.pause()
         }
@@ -1662,6 +1689,7 @@ class EmulationFragment :
             ViewCompat.setOnApplyWindowInsetsListener(binding.surfaceEmulation, applyCutoutInsets)
         }
         ViewCompat.setOnApplyWindowInsetsListener(binding.surfaceInputOverlay, applyCutoutInsets)
+        ViewCompat.setOnApplyWindowInsetsListener(binding.kidOverlay, applyCutoutInsets)
         ViewCompat.setOnApplyWindowInsetsListener(
             binding.performanceOverlayShowText,
             applyCutoutInsets

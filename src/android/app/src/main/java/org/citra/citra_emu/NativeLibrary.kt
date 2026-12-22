@@ -223,6 +223,13 @@ object NativeLibrary {
      */
     external fun swapScreens(swapScreens: Boolean, rotation: Int)
 
+    /**
+     * Returns where the screens are drawn, in pixels of the surface: visible (0 or 1), left, top,
+     * right and bottom of the top screen, followed by the same for the bottom screen. Returns null
+     * if this is not known right now.
+     */
+    external fun getScreenLayout(): IntArray?
+
     external fun initializeGpuDriver(
         hookLibDir: String?,
         customDriverDir: String?,

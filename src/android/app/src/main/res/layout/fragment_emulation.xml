@@ -34,6 +34,15 @@
             android:focusableInTouchMode="true"
             android:visibility="invisible" />
 
+        <!-- Replaces the overlay above in kid mode -->
+        <org.citra.citra_emu.kids.KidOverlay
+            android:id="@+id/kid_overlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_gravity="center"
+            android:defaultFocusHighlightEnabled="false"
+            android:visibility="invisible" />
+
         <Button
             android:id="@+id/done_control_config"
             style="@style/Widget.Material3.Button.ElevatedButton"

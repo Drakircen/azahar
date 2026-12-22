@@ -3,6 +3,7 @@
 // Refer to the LICENSE.txt file included.
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <codecvt>
 #include <thread>
@@ -596,6 +597,34 @@ void Java_org_citra_citra_1emu_NativeLibrary_swapScreens([[maybe_unused]] JNIEnv
     }
     InputManager::screen_rotation = rotation;
     Camera::NDK::g_rotation = rotation;
+}
+
+/// Returns {visible, left, top, right, bottom} for the top and then the bottom screen, or null if this
+/// can't be told right now.
+jintArray Java_org_citra_citra_1emu_NativeLibrary_getScreenLayout(JNIEnv* env,
+                                                                  [[maybe_unused]] jobject obj) {
+    // Don't block the UI thread, the lock is held for long while a game boots.
+    std::unique_lock lock(surface_mutex, std::try_to_lock);
+    if (!lock.owns_lock() || !window) {
+        return nullptr;
+    }
+
+    const auto& layout = window->GetFramebufferLayout();
+    std::array<jint, 10> values{};
+    const auto write = [&values](std::size_t offset, bool enabled,
+                                 const Common::Rectangle<u32>& screen) {
+        values[offset] = enabled;
+        values[offset + 1] = static_cast<jint>(screen.left);
+        values[offset + 2] = static_cast<jint>(screen.top);
+        values[offset + 3] = static_cast<jint>(screen.right);
+        values[offset + 4] = static_cast<jint>(screen.bottom);
+    };
+    write(0, layout.top_screen_enabled, layout.top_screen);
+    write(5, layout.bottom_screen_enabled, layout.bottom_screen);
+
+    const jintArray result = env->NewIntArray(static_cast<jsize>(values.size()));
+    env->SetIntArrayRegion(result, 0, static_cast<jsize>(values.size()), values.data());
+    return result;
 }
 
 jboolean Java_org_citra_citra_1emu_NativeLibrary_areKeysAvailable([[maybe_unused]] JNIEnv* env,
