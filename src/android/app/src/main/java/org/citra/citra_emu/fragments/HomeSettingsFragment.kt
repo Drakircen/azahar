@@ -26,6 +26,7 @@ import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.GridLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.transition.MaterialSharedAxis
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.citra.citra_emu.CitraApplication
 import org.citra.citra_emu.HomeNavigationDirections
 import org.citra.citra_emu.R
@@ -36,6 +37,7 @@ import org.citra.citra_emu.features.settings.SettingKeys
 import org.citra.citra_emu.features.settings.model.CitraSettings
 import org.citra.citra_emu.features.settings.ui.SettingsActivity
 import org.citra.citra_emu.features.settings.utils.SettingsFile
+import org.citra.citra_emu.kids.KidMode
 import org.citra.citra_emu.model.Game
 import org.citra.citra_emu.model.HomeSetting
 import org.citra.citra_emu.ui.main.MainActivity
@@ -76,12 +78,27 @@ class HomeSettingsFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         mainActivity = requireActivity() as MainActivity
 
+        val kidModeText = {
+            getString(if (KidMode.isEnabled) R.string.kid_on else R.string.off)
+        }
+        val kidModeState = MutableStateFlow(kidModeText())
+
         val optionsList = listOf(
             HomeSetting(
                 R.string.grid_menu_core_settings,
                 R.string.settings_description,
                 R.drawable.ic_settings,
                 { SettingsActivity.launch(requireContext(), SettingsFile.FILE_NAME_CONFIG, "") }
+            ),
+            HomeSetting(
+                R.string.kid_mode,
+                R.string.kid_mode_description,
+                R.drawable.ic_lock,
+                {
+                    KidMode.isEnabled = !KidMode.isEnabled
+                    kidModeState.value = kidModeText()
+                },
+                details = kidModeState
             ),
             HomeSetting(
                 R.string.artic_base_connect,

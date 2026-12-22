@@ -48,7 +48,7 @@ enum class BooleanSetting(
     PERF_OVERLAY_SHOW_SPEED(
         SettingKeys.performance_overlay_show_speed(),
         CitraSettings.SECTION_LAYOUT,
-        false
+        true
     ),
     PERF_OVERLAY_SHOW_APP_RAM_USAGE(
         SettingKeys.performance_overlay_show_app_ram_usage(),

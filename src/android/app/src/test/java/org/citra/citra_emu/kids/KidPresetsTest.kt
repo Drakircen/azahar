@@ -72,4 +72,18 @@ class KidPresetsTest {
         assertEquals(KidProfile(), KidPresets.forTitle("Supersonics"))
         assertEquals(KidProfile(), KidPresets.forTitle(""))
     }
+
+    @Test
+    fun `changing the main button keeps the other buttons`() {
+        val profile = KidProfile(buttons = listOf(KidButton.A, KidButton.B, KidButton.Y))
+        assertEquals(
+            listOf(KidButton.Y, KidButton.B, KidButton.A),
+            profile.withMainButton(KidButton.Y).buttons
+        )
+        assertEquals(
+            listOf(KidButton.X, KidButton.B, KidButton.Y),
+            profile.withMainButton(KidButton.X).buttons
+        )
+        assertEquals(profile, profile.withMainButton(KidButton.A))
+    }
 }

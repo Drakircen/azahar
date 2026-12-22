@@ -65,6 +65,15 @@ object KidMode {
     /** Whether the bottom screen takes the place of the top screen in this layout. */
     fun isSwapped(layout: KidLayout): Boolean = layout == KidLayout.BOTTOM_LARGE
 
+    /** Brings the screen layout of the game in line with whether the kid mode is enabled. */
+    fun updateLayout(game: Game) {
+        if (isEnabled) {
+            applyLayout(game, getProfile(game).layout)
+        } else {
+            restoreLayout(game)
+        }
+    }
+
     /**
      * Makes the emulator use the screen layout of the profile, for this game only. The settings of
      * the game have to be loaded already.
@@ -99,7 +108,7 @@ object KidMode {
     }
 
     /** Undoes [applyLayout]. */
-    fun restoreLayout(game: Game) {
+    private fun restoreLayout(game: Game) {
         val settings = CitraSettings.activeSettings
         val savedLayoutKey = KEY_SAVED_LAYOUT + gameKey(game)
         if (!settings.isPerApp() || !preferences.contains(savedLayoutKey)) {

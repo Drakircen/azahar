@@ -708,6 +708,37 @@
     <string name="shortcut_blocked_message">The tablet did not add the icon. On Xiaomi and Redmi devices, open the app settings, tap \"Other permissions\", allow \"Home screen shortcuts\", then try again.</string>
     <string name="shortcut_open_settings">Open settings</string>
     <string name="edit_icon">Edit icon</string>
+
+    <!-- Kid mode -->
+    <string name="kid_mode">Kid mode</string>
+    <string name="kid_mode_description">Big touch controls, with the menu locked for kids</string>
+    <string name="kid_turn_on">Turn on kid mode</string>
+    <string name="kid_turn_off">Turn off kid mode</string>
+    <string name="kid_parents_only">For grown-ups</string>
+    <string name="kid_question">What is %1$d × %2$d?</string>
+    <string name="kid_menu">Grown-up menu</string>
+    <string name="kid_back_to_game">Back to the game</string>
+    <string name="kid_option" translatable="false">%1$s: %2$s</string>
+    <string name="kid_on">On</string>
+    <string name="kid_movement">Moving</string>
+    <string name="kid_movement_drag">Drag anywhere, like a joystick</string>
+    <string name="kid_movement_walk">Walk to the finger</string>
+    <string name="kid_main_button">Main button, also a tap</string>
+    <string name="kid_other_buttons">Other buttons</string>
+    <string name="kid_other_buttons_title">Other buttons (up to 3)</string>
+    <string name="kid_layout">Screens</string>
+    <string name="kid_layout_top_only">One at a time, with a button to switch</string>
+    <string name="kid_layout_top_large">Large top screen, small touch screen</string>
+    <string name="kid_layout_bottom_large">Large touch screen, small top screen</string>
+    <string name="kid_show_start">START button</string>
+    <string name="kid_hold_lock">Keep main button pressed after holding it</string>
+    <string name="kid_reset_controls">Reset controls for this game</string>
+    <string name="kid_sharper_picture">Sharper picture (slower)</string>
+    <string name="kid_fix_flickering">Fix flickering picture (slower)</string>
+    <string name="kid_show_speed">Show game speed</string>
+    <string name="kid_start_over">Start the game over</string>
+    <string name="kid_start_over_message">The game restarts from its title screen. Anything not saved inside the game is lost.</string>
+    <string name="kid_full_menu">All emulator options</string>
     <string name="create_shortcut">Create Shortcut</string>
     <string name="shortcut_name_empty">Shortcut name cannot be empty</string>
     <string name="shortcut_image_stretch_toggle">Stretch to fit image</string>

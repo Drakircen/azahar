@@ -54,4 +54,15 @@ data class KidProfile(
     val layout: KidLayout = KidLayout.TOP_LARGE,
     val holdLock: Boolean = false,
     val showStart: Boolean = true
-)
+) {
+    /** Swaps the places of the buttons if the new main button was already one of the others. */
+    fun withMainButton(button: KidButton): KidProfile {
+        val old = buttons.firstOrNull()
+        val others = buttons.drop(1).mapNotNull { if (it == button) old else it }
+        return copy(buttons = listOf(button) + others)
+    }
+
+    companion object {
+        const val MAX_OTHER_BUTTONS = 3
+    }
+}

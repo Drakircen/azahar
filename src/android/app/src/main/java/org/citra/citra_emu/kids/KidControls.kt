@@ -34,6 +34,15 @@ class KidControls(
 
     fun release() = overlay.releaseAll()
 
+    fun setOnUnlock(onUnlock: () -> Unit) {
+        overlay.onUnlock = onUnlock
+    }
+
+    /** Runs the action on the UI thread later, unless the game screen is gone by then. */
+    fun post(action: () -> Unit) {
+        overlay.post(action)
+    }
+
     fun updateProfile(newProfile: KidProfile) {
         profile = newProfile
         KidMode.setProfile(game, newProfile)

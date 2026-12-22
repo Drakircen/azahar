@@ -171,7 +171,11 @@ class EmulationActivity : AppCompatActivity() {
             return
         }
         setIntent(intent)
+        launchGame()
+    }
 
+    /** Stops the running game and launches the one in the intent of the activity. */
+    fun launchGame() {
         NativeLibrary.stopEmulation()
         NativeLibrary.playTimeManagerStop()
 
@@ -233,15 +237,11 @@ class EmulationActivity : AppCompatActivity() {
         }
 
         if (game != null) {
-            if (KidMode.isEnabled) {
-                KidMode.applyLayout(game, KidMode.getProfile(game).layout)
-            } else {
-                KidMode.restoreLayout(game)
-            }
+            KidMode.updateLayout(game)
         }
     }
 
-    private fun applyScreenSwap(game: Game?) {
+    fun applyScreenSwap(game: Game?) {
         val isSwapped = if (game != null && KidMode.isEnabled) {
             KidMode.isSwapped(KidMode.getProfile(game).layout)
         } else {
@@ -386,11 +386,13 @@ class EmulationActivity : AppCompatActivity() {
             isRotationBlocked = false
             applyOrientationSettings()
         }
-        Toast.makeText(
-            applicationContext,
-            getString(R.string.emulation_menu_help),
-            Toast.LENGTH_LONG
-        ).show()
+        if (!KidMode.isEnabled) {
+            Toast.makeText(
+                applicationContext,
+                getString(R.string.emulation_menu_help),
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     fun displayMultiplayerDialog() {

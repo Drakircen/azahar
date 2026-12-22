@@ -86,7 +86,7 @@ enum class IntSetting(
     PERFORMANCE_OVERLAY_POSITION(
         SettingKeys.performance_overlay_position(),
         CitraSettings.SECTION_LAYOUT,
-        0
+        1
     ),
     RENDER_3D_WHICH_DISPLAY(
         SettingKeys.render_3d_which_display(),

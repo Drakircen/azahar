@@ -73,6 +73,7 @@ import org.citra.citra_emu.features.settings.ui.SettingsActivity
 import org.citra.citra_emu.features.settings.utils.SettingsFile
 import org.citra.citra_emu.kids.KidControls
 import org.citra.citra_emu.kids.KidMode
+import org.citra.citra_emu.kids.KidParentMenu
 import org.citra.citra_emu.model.Game
 import org.citra.citra_emu.utils.DirectoryInitialization
 import org.citra.citra_emu.utils.DirectoryInitialization.DirectoryInitializationState
@@ -107,6 +108,7 @@ class EmulationFragment :
 
     /** Only set in kid mode. */
     private var kidControls: KidControls? = null
+    private var kidParentMenu: KidParentMenu? = null
 
     private val drawerLockMode: Int
         get() = if (kidControls != null) {
@@ -210,11 +212,7 @@ class EmulationFragment :
         if (requireActivity().isFinishing) {
             return
         }
-        kidControls = if (KidMode.isEnabled) {
-            KidControls(emulationActivity, binding.kidOverlay, game)
-        } else {
-            null
-        }
+        setUpKidMode()
 
         binding.surfaceEmulation.holder.addCallback(this)
         binding.doneControlConfig.setOnClickListener {
@@ -322,6 +320,12 @@ class EmulationFragment :
 
                 R.id.menu_emulation_savestates -> {
                     showSavestateMenu()
+                    true
+                }
+
+                R.id.menu_kid_mode -> {
+                    binding.drawerLayout.close()
+                    switchKidMode(true)
                     true
                 }
 
@@ -453,7 +457,7 @@ class EmulationFragment :
 
                     if (binding.drawerLayout.isOpen) {
                         binding.drawerLayout.close()
-                    } else {
+                    } else if (kidControls == null) {
                         binding.drawerLayout.open()
                     }
                 }
@@ -532,11 +536,59 @@ class EmulationFragment :
     private fun showControls() {
         val controls = kidControls
         if (controls != null) {
+            ViewUtils.hideView(binding.surfaceInputOverlay)
             ViewUtils.showView(binding.kidOverlay)
             controls.start()
         } else {
+            ViewUtils.hideView(binding.kidOverlay)
             ViewUtils.showView(binding.surfaceInputOverlay)
         }
+        binding.inGameMenu.menu.findItem(R.id.menu_kid_mode).isVisible = controls == null
+    }
+
+    private fun setUpKidMode() {
+        kidParentMenu?.dismiss()
+        kidControls?.release()
+        if (!KidMode.isEnabled) {
+            kidControls = null
+            kidParentMenu = null
+            return
+        }
+
+        val controls = KidControls(emulationActivity, binding.kidOverlay, game)
+        val parentMenu = KidParentMenu(requireContext(), controls, kidMenuHost)
+        controls.setOnUnlock { parentMenu.open() }
+        kidControls = controls
+        kidParentMenu = parentMenu
+    }
+
+    private fun switchKidMode(isEnabled: Boolean) {
+        KidMode.isEnabled = isEnabled
+        KidMode.updateLayout(game)
+        NativeLibrary.reloadSettings()
+        setUpKidMode()
+        emulationActivity.applyScreenSwap(game)
+        showControls()
+        if (!binding.drawerLayout.isOpen) {
+            binding.drawerLayout.setDrawerLockMode(drawerLockMode)
+        }
+        emulationActivity.applyOrientationSettings()
+    }
+
+    private val kidMenuHost = object : KidParentMenu.Host {
+        override fun pauseGame() = emulationState.pause()
+
+        override fun resumeGame() = emulationState.unpause()
+
+        override fun onPerformanceOverlayChanged() = updateShowPerformanceOverlay()
+
+        override fun openFullMenu() = binding.drawerLayout.open()
+
+        override fun turnOffKidMode() = switchKidMode(false)
+
+        override fun startGameOver() = emulationActivity.launchGame()
+
+        override fun exitGame() = EmulationLifecycleUtil.closeGame()
     }
 
     private fun togglePause() {
@@ -586,6 +638,7 @@ class EmulationFragment :
     override fun onDestroyView() {
         perfStatsUpdater?.let { perfStatsUpdateHandler.removeCallbacks(it) }
         perfStatsUpdater = null
+        kidParentMenu?.dismiss()
         super.onDestroyView()
     }
 

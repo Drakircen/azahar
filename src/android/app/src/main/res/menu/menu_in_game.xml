@@ -13,6 +13,11 @@
         android:visible="false" />
 
     <item
+        android:id="@+id/menu_kid_mode"
+        android:icon="@drawable/ic_lock"
+        android:title="@string/kid_turn_on" />
+
+    <item
         android:id="@+id/menu_overlay_options"
         android:icon="@drawable/ic_controller"
         android:title="@string/emulation_overlay_options" />
