@@ -1,3 +1,40 @@
+# Azahar Kids
+
+This is an unofficial fork of [Azahar](https://github.com/azahar-emu/azahar) for young kids playing on an inexpensive Android tablet. It was made with a 5-year-old and the Redmi Pad SE 8.7 in mind. It is not supported by the Azahar team, so please don't report its problems to them.
+
+- **Touch instead of buttons:** drag anywhere to move, tap to jump or confirm, and only a few big buttons.
+- **Icons on the home screen:** each game starts straight from its own icon.
+- **No way to get lost:** the emulator menus are locked, and games continue where they were left.
+- **Speed first:** the default settings favor smooth games over sharp ones.
+
+### Setting it up
+
+1. Install the APK, open **Azahar Kids** and follow the setup. Pick a **new, empty** user folder: sharing one with regular Azahar would mix up their settings and save states.
+2. Pick the folder with your games. The app offers to add new games to the home screen, and asks once per game. To add one later, long press it and tap **Add to Home Screen**.
+3. If no icon appears on a Xiaomi or Redmi tablet, open the Android settings of the app, then **Other permissions**, and allow **Home screen shortcuts**.
+
+### How to play
+
+| Touch | What it does |
+| --- | --- |
+| Drag on the picture | Moves the character, like a joystick. In Pokémon and Animal Crossing the character walks to the finger instead. |
+| Quick tap on the picture | Presses the main button (A) |
+| Second finger on the picture | Holds the main button, for example to jump higher while running |
+| Touch the 3DS touch screen | Works as on a real 3DS |
+
+When only the top screen is visible, the button with two small screens switches to the touch screen. In racing games, holding A for a moment keeps it pressed until it is tapped again.
+
+### For grown-ups
+
+Hold the faint **lock** in the top left corner for 3 seconds and solve the multiplication. There you can change how the character moves, the buttons and the screens for each game, start a game over, close it, open all options of the emulator, or turn off kid mode.
+
+- **The Home gesture still works**, as apps can't block it. To lock the tablet to a game, look for *app pinning* or *screen pinning* in the Android settings.
+- **A game is slow or stutters:** turn on *Show game speed*. 100% is full speed. Turn off *Sharper picture*, and try *Use only the fast cores*, which needs the game to be closed and started again. New effects may show up a moment late the first time. Some games are too demanding for a tablet like this.
+- **The picture flickers:** turn on *Fix flickering picture* for that game.
+- **Continuing a game is a convenience, not a backup.** Keep saving inside the games. After an update of the app, or if the tablet closes a game while it is being played, the game starts from its own last save.
+
+---
+
 ![Azahar Emulator](https://azahar-emu.org/resources/images/logo/azahar-name-and-logo.svg)
 
 ![Current Release](https://img.shields.io/github/v/release/azahar-emu/azahar?label=Current%20Release)
