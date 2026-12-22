@@ -24,12 +24,14 @@ object MiiSelector {
     @JvmStatic
     fun execute(config: MiiSelectorConfig): MiiSelectorData {
         NativeLibrary.sEmulationActivity.get()!!.runOnUiThread { executeImpl(config) }
+        NativeLibrary.isWaitingForPlayer = true
         synchronized(finishLock) {
             try {
                 finishLock.wait()
             } catch (ignored: Exception) {
             }
         }
+        NativeLibrary.isWaitingForPlayer = false
         return data
     }
 

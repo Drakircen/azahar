@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <codecvt>
+#include <functional>
 #include <thread>
 #include <dlfcn.h>
 
@@ -100,6 +101,9 @@ std::unique_ptr<PlayTime::PlayTimeManager> play_time_manager;
 jlong ptm_current_title_id = std::numeric_limits<jlong>::max(); // Arbitrary default value
 
 std::atomic<bool> stop_run{true};
+// Increased by everything that ends a game, so that one that's still loading can tell too. Changed
+// while holding paused_mutex, like stop_run.
+u32 stop_count{};
 std::atomic<bool> pause_emulation{false};
 
 // Snapshots let a game continue where it was left. snapshot_mutex guards the state of the current
@@ -110,6 +114,8 @@ bool snapshot_settled{};
 std::atomic<bool> snapshot_requested{false};
 std::atomic<bool> snapshot_restore_enabled{false};
 std::atomic<bool> is_looping{false};
+// Called with true before waiting for a surface while restoring a snapshot, and with false after
+std::function<void(bool)> on_restore_waiting;
 
 std::atomic<bool> prefer_fast_cores{false};
 
@@ -293,25 +299,61 @@ static Core::System::ResultStatus TakeSnapshot(Core::System& system) {
     return Core::System::ResultStatus::Success;
 }
 
+/// Waits until the game is on screen. Returns false if it should be closed instead.
+static bool WaitUntilVisible() {
+    while (true) {
+        {
+            std::unique_lock pause_lock{paused_mutex};
+            running_cv.wait(pause_lock, [] { return !pause_emulation || stop_run; });
+        }
+        if (stop_run) {
+            return false;
+        }
+        std::unique_lock surface_lock{surface_mutex};
+        if (surface_cv.wait_for(surface_lock, std::chrono::milliseconds(100),
+                                [] { return s_surface != nullptr; })) {
+            return true;
+        }
+    }
+}
+
 /// Continues from the snapshot of the game, if there is any. Returns whether it did.
 static bool RestoreSnapshot(Core::System& system, u64 program_id) {
     if (!snapshot_restore_enabled || program_id == 0) {
         return false;
     }
 
-    // Moved away while loading it, so that a snapshot that crashes can't do so again.
     const u64 movie_id = system.Movie().GetCurrentMovieID();
+    const auto info = Core::GetSaveStateInfo(program_id, movie_id, Core::SnapshotSlot);
+    if (info.slot != Core::SnapshotSlot) {
+        return false;
+    }
+    if (info.status != Core::SaveStateInfo::ValidationStatus::OK) {
+        LOG_WARNING(Frontend, "Ignoring a snapshot from another version");
+        Core::DeleteSaveState(program_id, movie_id, Core::SnapshotSlot);
+        return false;
+    }
+
+    // The system may close the app at any time while it is in the background
+    if (!WaitUntilVisible()) {
+        return false;
+    }
+
+    // Moved away while loading it, so that a snapshot that crashes can't do so again.
     if (!Core::MoveSaveState(program_id, movie_id, Core::SnapshotSlot, Core::SnapshotRestoreSlot)) {
         return false;
     }
     SCOPE_EXIT({ Core::DeleteSaveState(program_id, movie_id, Core::SnapshotRestoreSlot); });
-
-    const auto info = Core::GetSaveStateInfo(program_id, movie_id, Core::SnapshotRestoreSlot);
-    if (info.slot != Core::SnapshotRestoreSlot ||
-        info.status != Core::SaveStateInfo::ValidationStatus::OK) {
-        LOG_WARNING(Frontend, "Ignoring a snapshot from another version");
-        return false;
-    }
+    on_restore_waiting = [program_id, movie_id](bool is_waiting) {
+        if (is_waiting) {
+            Core::MoveSaveState(program_id, movie_id, Core::SnapshotRestoreSlot,
+                                Core::SnapshotSlot);
+        } else {
+            Core::MoveSaveState(program_id, movie_id, Core::SnapshotSlot,
+                                Core::SnapshotRestoreSlot);
+        }
+    };
+    SCOPE_EXIT({ on_restore_waiting = nullptr; });
 
     try {
         system.LoadState(Core::SnapshotRestoreSlot);
@@ -327,7 +369,7 @@ static bool RestoreSnapshot(Core::System& system, u64 program_id) {
     }
 }
 
-static Core::System::ResultStatus RunCitra(const std::string& filepath) {
+static Core::System::ResultStatus RunCitra(const std::string& filepath, u32 initial_stop_count) {
     // Citra core only supports a single running instance
     std::scoped_lock lock(running_mutex);
 
@@ -370,9 +412,15 @@ static Core::System::ResultStatus RunCitra(const std::string& filepath) {
             // cannot run concurrently here, this same thread still holds surface_lock above
             // for the whole boot sequence.
             if (!s_surface) {
+                if (on_restore_waiting) {
+                    on_restore_waiting(true);
+                }
                 std::unique_lock<std::recursive_mutex> wait_lock(surface_mutex, std::adopt_lock);
                 surface_cv.wait(wait_lock, [] { return s_surface != nullptr; });
                 wait_lock.release();
+                if (on_restore_waiting) {
+                    on_restore_waiting(false);
+                }
             }
         } else {
             surface_mutex.unlock();
@@ -470,11 +518,21 @@ static Core::System::ResultStatus RunCitra(const std::string& filepath) {
         return load_result;
     }
 
-    stop_run = false;
-    pause_emulation = false;
-    snapshot_requested = false;
+    // The game may also end by itself, after which there is nothing left to send input to
+    SCOPE_EXIT({
+        stop_run = true;
+        TryShutdown();
+    });
 
-    SCOPE_EXIT({ TryShutdown(); });
+    {
+        std::scoped_lock pause_lock{paused_mutex};
+        if (stop_count != initial_stop_count) {
+            LOG_INFO(Frontend, "The game was closed while loading");
+            return Core::System::ResultStatus::Success;
+        }
+        snapshot_requested = false;
+        stop_run = false; // It may have been paused already
+    }
 
     LoadDiskCacheProgress(VideoCore::LoadCallbackStage::Prepare, 0, 0, "");
 
@@ -998,7 +1056,11 @@ jboolean JNICALL Java_org_citra_citra_1emu_utils_GpuDriverHelper_isAdrenoGpu(JNI
 // TODO(xperia64): ensure these cannot be called in an invalid state (e.g. after StopEmulation)
 void Java_org_citra_citra_1emu_NativeLibrary_unPauseEmulation([[maybe_unused]] JNIEnv* env,
                                                               [[maybe_unused]] jobject obj) {
-    pause_emulation = false;
+    {
+        std::scoped_lock pause_lock{paused_mutex};
+        pause_emulation = false;
+        snapshot_requested = false; // It took too long
+    }
     running_cv.notify_all();
     auto* handler = InputManager::NDKMotionHandler();
     if (handler) {
@@ -1017,11 +1079,15 @@ void Java_org_citra_citra_1emu_NativeLibrary_pauseEmulation([[maybe_unused]] JNI
 
 void Java_org_citra_citra_1emu_NativeLibrary_stopEmulation([[maybe_unused]] JNIEnv* env,
                                                            [[maybe_unused]] jobject obj) {
-    if (stop_run.exchange(true)) {
-        // stop_run was already true
-        return;
+    {
+        std::scoped_lock pause_lock{paused_mutex};
+        ++stop_count;
+        if (stop_run.exchange(true)) {
+            // stop_run was already true
+            return;
+        }
+        pause_emulation = false;
     }
-    pause_emulation = false;
     if (window) {
         window->StopPresenting();
     }
@@ -1053,11 +1119,15 @@ jboolean Java_org_citra_citra_1emu_NativeLibrary_onGamePadEvent([[maybe_unused]]
                                                                 [[maybe_unused]] jobject obj,
                                                                 [[maybe_unused]] jstring j_device,
                                                                 jint j_button, jint action) {
+    auto* handler = InputManager::ButtonHandler();
+    if (!handler) {
+        return JNI_FALSE;
+    }
     bool consumed{};
     if (action) {
-        consumed = InputManager::ButtonHandler()->PressKey(j_button);
+        consumed = handler->PressKey(j_button);
     } else {
-        consumed = InputManager::ButtonHandler()->ReleaseKey(j_button);
+        consumed = handler->ReleaseKey(j_button);
     }
 
     return static_cast<jboolean>(consumed);
@@ -1079,7 +1149,8 @@ jboolean Java_org_citra_citra_1emu_NativeLibrary_onGamePadMoveEvent(
         x /= r;
         y /= r;
     }
-    return static_cast<jboolean>(InputManager::AnalogHandler()->MoveJoystick(axis, x, y));
+    auto* handler = InputManager::AnalogHandler();
+    return static_cast<jboolean>(handler && handler->MoveJoystick(axis, x, y));
 }
 
 jboolean Java_org_citra_citra_1emu_NativeLibrary_onGamePadAxisEvent(
@@ -1093,6 +1164,9 @@ jboolean Java_org_citra_citra_1emu_NativeLibrary_onTouchEvent([[maybe_unused]] J
                                                               [[maybe_unused]] jobject obj,
                                                               jfloat x, jfloat y,
                                                               jboolean pressed) {
+    if (!window) {
+        return JNI_FALSE;
+    }
     return static_cast<jboolean>(
         window->OnTouchEvent(static_cast<int>(x + 0.5), static_cast<int>(y + 0.5), pressed));
 }
@@ -1100,7 +1174,9 @@ jboolean Java_org_citra_citra_1emu_NativeLibrary_onTouchEvent([[maybe_unused]] J
 void Java_org_citra_citra_1emu_NativeLibrary_onTouchMoved([[maybe_unused]] JNIEnv* env,
                                                           [[maybe_unused]] jobject obj, jfloat x,
                                                           jfloat y) {
-    window->OnTouchMoved((int)x, (int)y);
+    if (window) {
+        window->OnTouchMoved((int)x, (int)y);
+    }
 }
 
 jboolean Java_org_citra_citra_1emu_NativeLibrary_onSecondaryTouchEvent([[maybe_unused]] JNIEnv* env,
@@ -1213,12 +1289,15 @@ void Java_org_citra_citra_1emu_NativeLibrary_run__Ljava_lang_String_2(JNIEnv* en
                                                                       jstring j_path) {
     const std::string path = GetJString(env, j_path);
 
-    if (!stop_run) {
+    u32 initial_stop_count;
+    {
+        std::scoped_lock pause_lock{paused_mutex};
+        initial_stop_count = ++stop_count;
         stop_run = true;
-        running_cv.notify_all();
     }
+    running_cv.notify_all();
 
-    const Core::System::ResultStatus result{RunCitra(path)};
+    const Core::System::ResultStatus result{RunCitra(path, initial_stop_count)};
     if (result != Core::System::ResultStatus::Success) {
         env->CallStaticVoidMethod(IDCache::GetNativeLibraryClass(),
                                   IDCache::GetExitEmulationActivity(), static_cast<int>(result));
@@ -1405,20 +1484,21 @@ void Java_org_citra_citra_1emu_NativeLibrary_loadState([[maybe_unused]] JNIEnv* 
 /// halt for that. The saving itself goes on in the background.
 void Java_org_citra_citra_1emu_NativeLibrary_requestSnapshot([[maybe_unused]] JNIEnv* env,
                                                              [[maybe_unused]] jobject obj) {
-    if (stop_run) {
-        return;
-    }
-
     std::unique_lock lock{snapshot_mutex};
     snapshot_settled = false;
     {
         std::scoped_lock pause_lock{paused_mutex};
+        if (stop_run) {
+            return;
+        }
+        // The game must not go on after the snapshot, as that would discard it
+        pause_emulation = true;
+        if (!is_looping) {
+            return; // Still loading, so a snapshot from before is as good as a new one
+        }
         snapshot_requested = true;
     }
     running_cv.notify_all();
-    if (!is_looping) {
-        return; // Still loading, the snapshot is taken once that's done
-    }
     snapshot_cv.wait_for(lock, std::chrono::milliseconds(1500), [] { return snapshot_settled; });
 }
 

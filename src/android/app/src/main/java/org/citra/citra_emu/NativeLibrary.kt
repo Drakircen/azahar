@@ -54,6 +54,10 @@ object NativeLibrary {
     private var alertResult = false
     val alertLock = Object()
 
+    /** Whether the game is halted until the player has answered one of its dialogs. */
+    @Volatile
+    var isWaitingForPlayer = false
+
     init {
         try {
             System.loadLibrary("citra-android")

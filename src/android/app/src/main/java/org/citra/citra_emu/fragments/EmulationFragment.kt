@@ -583,9 +583,12 @@ class EmulationFragment :
     }
 
     private val kidMenuHost = object : KidParentMenu.Host {
-        override fun pauseGame() = emulationState.pause()
+        override fun pauseGame() = emulationState.hold()
 
-        override fun resumeGame() = emulationState.unpause()
+        override fun resumeGame() {
+            emulationState.release()
+            emulationState.unpause()
+        }
 
         override fun onPerformanceOverlayChanged() = updateShowPerformanceOverlay()
 
@@ -603,7 +606,8 @@ class EmulationFragment :
 
     /** In kid mode, games continue where they were left. */
     private fun takeSnapshot() {
-        if (kidControls != null) {
+        // A game waiting for an answer can't be saved, and would keep this waiting as well
+        if (kidControls != null && !NativeLibrary.isWaitingForPlayer) {
             NativeLibrary.requestSnapshot()
         }
     }
@@ -651,11 +655,14 @@ class EmulationFragment :
 
     override fun onPause() {
         kidControls?.release()
-        if (NativeLibrary.isRunning()) {
-            if (!requireActivity().isChangingConfigurations) {
+        if (::emulationState.isInitialized) {
+            if (NativeLibrary.isRunning() && !requireActivity().isChangingConfigurations) {
                 takeSnapshot()
             }
-            emulationState.pause()
+            // Also while still loading, or else the game would start in the background
+            if (emulationState.isRunning) {
+                emulationState.pause()
+            }
         }
         super.onPause()
     }
@@ -664,18 +671,23 @@ class EmulationFragment :
         perfStatsUpdater?.let { perfStatsUpdateHandler.removeCallbacks(it) }
         perfStatsUpdater = null
         kidParentMenu?.dismiss()
+        if (::emulationState.isInitialized) {
+            emulationState.release()
+        }
         super.onDestroyView()
     }
 
     override fun onDetach() {
-        if (!isRemoving) {
+        if (!isRemoving && !emulationActivity.isSuperseded) {
             NativeLibrary.clearEmulationActivity()
         }
         super.onDetach()
     }
 
     override fun onDestroy() {
-        if (::emulationState.isInitialized && requireActivity().isFinishing) {
+        if (::emulationState.isInitialized && requireActivity().isFinishing &&
+            !emulationActivity.isSuperseded
+        ) {
             emulationState.stop()
         }
         EmulationLifecycleUtil.removeHook(onPause)
@@ -1779,6 +1791,9 @@ class EmulationFragment :
         private var state: State
         private var surface: Surface? = null
 
+        // Whether the game has to stay paused, even when returning to it
+        private var isHeld = false
+
         init {
             // Starting state is stopped.
             state = State.STOPPED
@@ -1810,6 +1825,20 @@ class EmulationFragment :
         }
 
         // State changing methods
+
+        /** Pauses the game until [release] is called. */
+        @Synchronized
+        fun hold() {
+            isHeld = true
+            pause()
+        }
+
+        /** Allows the game to be unpaused again, but does not do so. */
+        @Synchronized
+        fun release() {
+            isHeld = false
+        }
+
         @Synchronized
         fun pause() {
             if (state != State.PAUSED) {
@@ -1825,7 +1854,9 @@ class EmulationFragment :
 
         @Synchronized
         fun unpause() {
-            if (state != State.RUNNING) {
+            if (isHeld) {
+                Log.debug("[EmulationFragment] Staying paused.")
+            } else if (state != State.RUNNING) {
                 state = State.RUNNING
                 Log.debug("[EmulationFragment] Unpausing emulation.")
 
@@ -1891,6 +1922,8 @@ class EmulationFragment :
             when (state) {
                 State.STOPPED -> {
                     TurboHelper.setTurboEnabled(false, false)
+                    // From here on the game can be paused, even before it has loaded
+                    NativeLibrary.unPauseEmulation()
                     Thread({
                         Log.debug("[EmulationFragment] Starting emulation thread.")
                         NativeLibrary.run(gamePath)
@@ -1902,6 +1935,7 @@ class EmulationFragment :
                         "[EmulationFragment] Surface restored while paused. Waiting for resume.."
                     )
                     unpause()
+                    return
                 }
 
                 else -> {

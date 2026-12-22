@@ -31,7 +31,7 @@ Hold the faint **lock** in the top left corner for 3 seconds and solve the multi
 - **The Home gesture still works**, as apps can't block it. To lock the tablet to a game, look for *app pinning* or *screen pinning* in the Android settings.
 - **A game is slow or stutters:** turn on *Show game speed*. 100% is full speed. Turn off *Sharper picture*, and try *Use only the fast cores*, which needs the game to be closed and started again. New effects may show up a moment late the first time. Some games are too demanding for a tablet like this.
 - **The picture flickers:** turn on *Fix flickering picture* for that game.
-- **Continuing a game is a convenience, not a backup.** Keep saving inside the games. After an update of the app, or if the tablet closes a game while it is being played, the game starts from its own last save.
+- **Continuing a game is a convenience, not a backup.** Keep saving inside the games. After an update of the app, or if the tablet closes a game while it is being played, the game starts from its own last save. If a game is stuck, it continues stuck too: use *Start the game over* in the menu behind the lock.
 
 ---
 

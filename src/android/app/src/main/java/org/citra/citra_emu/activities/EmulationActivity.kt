@@ -62,6 +62,10 @@ import org.citra.citra_emu.viewmodel.EmulationViewModel
 
 class EmulationActivity : AppCompatActivity() {
     var isActivityRecreated = false
+
+    /** Whether another instance has already taken over while this one was closing. */
+    var isSuperseded = false
+        private set
     val emulationViewModel: EmulationViewModel by viewModels()
     private lateinit var binding: ActivityEmulationBinding
     private lateinit var screenAdjustmentUtil: ScreenAdjustmentUtil
@@ -326,13 +330,16 @@ class EmulationActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         EmulationLifecycleUtil.removeHook(onShutdown)
-        NativeLibrary.playTimeManagerStop()
         isEmulationRunning = false
-        instance = null
+        isSuperseded = instance != null && instance !== this
+        if (!isSuperseded) {
+            NativeLibrary.playTimeManagerStop()
+            instance = null
+        }
         secondaryDisplayManager.releasePresentation()
         secondaryDisplayManager.releaseVD()
 
-        if (isFinishing) {
+        if (isFinishing && !isSuperseded) {
             CitraSettings.activeSettings.changeToGlobalContext()
             processGame = null
             NativeLibrary.stopEmulation()
