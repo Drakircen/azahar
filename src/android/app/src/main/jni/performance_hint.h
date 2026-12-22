@@ -5,6 +5,7 @@
 #pragma once
 
 #include <chrono>
+#include "common/common_types.h"
 
 struct APerformanceHintSession;
 
@@ -21,6 +22,11 @@ public:
     void ReportWork(std::chrono::nanoseconds actual, std::chrono::nanoseconds target);
 
 private:
+    /// Creates the session anew, as its threads can't be changed on Android 13.
+    void Create();
+    void Close();
+
     APerformanceHintSession* session{};
     std::chrono::nanoseconds current_target{};
+    u32 thread_generation{};
 };

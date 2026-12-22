@@ -736,6 +736,7 @@
     <string name="kid_sharper_picture">Sharper picture (slower)</string>
     <string name="kid_fix_flickering">Fix flickering picture (slower)</string>
     <string name="kid_show_speed">Show game speed</string>
+    <string name="kid_fast_cores">Use only the fast cores (test, applies on next start)</string>
     <string name="kid_start_over">Start the game over</string>
     <string name="kid_start_over_message">The game restarts from its title screen. Anything not saved inside the game is lost.</string>
     <string name="kid_full_menu">All emulator options</string>

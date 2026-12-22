@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <mutex>
 #include <thread>
+#include <vector>
 #include "common/common_types.h"
 #include "common/polyfill_thread.h"
 
@@ -111,5 +112,28 @@ enum class ThreadPriority : u32 {
 void SetCurrentThreadPriority(ThreadPriority new_priority);
 
 void SetCurrentThreadName(const char* name);
+
+/// Makes the current thread yield to the threads that work on the current frame, and lets it run on
+/// any CPU. For work that may finish later, such as compiling shaders in advance.
+void MakeCurrentThreadBackground();
+
+/// Marks the current thread as one that every frame has to wait for, until this gets destroyed.
+class FrameThreadScope {
+public:
+    FrameThreadScope();
+    ~FrameThreadScope();
+
+    FrameThreadScope(const FrameThreadScope&) = delete;
+    FrameThreadScope& operator=(const FrameThreadScope&) = delete;
+};
+
+/// Returns the system IDs of the threads with a FrameThreadScope. Empty if not on Linux or Android.
+std::vector<s32> GetFrameThreadIds();
+
+/// Changes whenever the result of GetFrameThreadIds does.
+u32 GetFrameThreadGeneration();
+
+/// Keeps the current frame threads off the slowest CPUs, if there are different kinds of CPUs.
+void MoveFrameThreadsToFastCpus();
 
 } // namespace Common

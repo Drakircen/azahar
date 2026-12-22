@@ -141,6 +141,10 @@ class KidParentMenu(
                     onOff(settings.get(BooleanSetting.PERF_OVERLAY_ENABLE))
                 )
             ) { togglePerformanceOverlay() },
+            Entry(option(R.string.kid_fast_cores, onOff(KidMode.preferFastCores))) {
+                KidMode.preferFastCores = !KidMode.preferFastCores
+                showMenu()
+            },
             Entry(context.getString(R.string.kid_start_over)) { confirmStartOver() },
             Entry(context.getString(R.string.kid_full_menu)) {
                 host.resumeGame()

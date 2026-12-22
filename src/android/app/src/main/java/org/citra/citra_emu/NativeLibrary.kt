@@ -682,6 +682,9 @@ object NativeLibrary {
 
     external fun deleteSnapshot(titleId: Long)
 
+    /** Sets whether games started from now on only use the fast CPU cores for their main work. */
+    external fun setPreferFastCores(enabled: Boolean)
+
     fun loadStateIfAvailable(slot: Int): Boolean {
         var available = false
         getSavestateInfo()?.forEach {

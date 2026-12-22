@@ -111,6 +111,8 @@ std::atomic<bool> snapshot_requested{false};
 std::atomic<bool> snapshot_restore_enabled{false};
 std::atomic<bool> is_looping{false};
 
+std::atomic<bool> prefer_fast_cores{false};
+
 std::mutex paused_mutex;
 std::mutex running_mutex;
 std::condition_variable running_cv;
@@ -499,6 +501,11 @@ static Core::System::ResultStatus RunCitra(const std::string& filepath) {
     }
 
     system.RegisterCoreLoopThreadId();
+
+    const Common::FrameThreadScope frame_thread;
+    if (prefer_fast_cores) {
+        Common::MoveFrameThreadsToFastCpus();
+    }
 
     // Start running emulation
     bool has_snapshot = is_restored;
@@ -1426,6 +1433,13 @@ void Java_org_citra_citra_1emu_NativeLibrary_deleteSnapshot([[maybe_unused]] JNI
                                                             [[maybe_unused]] jobject obj,
                                                             jlong title_id) {
     Core::DeleteSaveState(static_cast<u64>(title_id), 0, Core::SnapshotSlot);
+}
+
+/// Applies to games started from now on.
+void Java_org_citra_citra_1emu_NativeLibrary_setPreferFastCores([[maybe_unused]] JNIEnv* env,
+                                                                [[maybe_unused]] jobject obj,
+                                                                jboolean enabled) {
+    prefer_fast_cores = enabled;
 }
 
 void Java_org_citra_citra_1emu_NativeLibrary_logDeviceInfo([[maybe_unused]] JNIEnv* env,

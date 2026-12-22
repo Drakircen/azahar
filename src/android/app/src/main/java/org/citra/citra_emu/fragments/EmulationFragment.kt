@@ -171,6 +171,7 @@ class EmulationFragment :
 
         Log.info("[EmulationFragment] Starting application " + launchPath)
 
+        NativeLibrary.setPreferFastCores(KidMode.preferFastCores)
         NativeLibrary.setSnapshotRestoreEnabled(KidMode.isEnabled)
         if (!KidMode.isEnabled) {
             // It would be outdated when kid mode is turned on again

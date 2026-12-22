@@ -2,10 +2,13 @@
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
+#include <algorithm>
 #include <cstdint>
+#include <vector>
 #include <dlfcn.h>
 #include <unistd.h>
 #include "common/logging/log.h"
+#include "common/thread.h"
 #include "jni/performance_hint.h"
 
 struct APerformanceHintManager;
@@ -49,26 +52,44 @@ const HintApi* GetApi() {
 
 PerformanceHintSession::PerformanceHintSession(std::chrono::nanoseconds target)
     : current_target{target} {
+    Create();
+}
+
+PerformanceHintSession::~PerformanceHintSession() {
+    Close();
+}
+
+void PerformanceHintSession::Create() {
     const HintApi* api = GetApi();
     if (!api) {
         LOG_INFO(Frontend, "Performance hint sessions are not available");
         return;
     }
+
+    thread_generation = Common::GetFrameThreadGeneration();
+    std::vector<s32> threads = Common::GetFrameThreadIds();
+    const s32 current_thread = gettid();
+    if (std::find(threads.begin(), threads.end(), current_thread) == threads.end()) {
+        threads.push_back(current_thread);
+    }
+
     APerformanceHintManager* manager = api->get_manager();
-    const int32_t tid = gettid();
     if (manager) {
-        session = api->create_session(manager, &tid, 1, target.count());
+        session =
+            api->create_session(manager, threads.data(), threads.size(), current_target.count());
     }
     if (session) {
-        LOG_INFO(Frontend, "Performance hint session created, target {} us", target.count() / 1000);
+        LOG_INFO(Frontend, "Performance hint session created for {} threads, target {} us",
+                 threads.size(), current_target.count() / 1000);
     } else {
         LOG_WARNING(Frontend, "Could not create a performance hint session");
     }
 }
 
-PerformanceHintSession::~PerformanceHintSession() {
+void PerformanceHintSession::Close() {
     if (session) {
         GetApi()->close_session(session);
+        session = nullptr;
     }
 }
 
@@ -76,6 +97,13 @@ void PerformanceHintSession::ReportWork(std::chrono::nanoseconds actual,
                                         std::chrono::nanoseconds target) {
     if (!session) {
         return;
+    }
+    if (thread_generation != Common::GetFrameThreadGeneration()) {
+        Close();
+        Create();
+        if (!session) {
+            return;
+        }
     }
     const HintApi* api = GetApi();
     if (target != current_target) {
