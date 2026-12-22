@@ -171,6 +171,12 @@ class EmulationFragment :
 
         Log.info("[EmulationFragment] Starting application " + launchPath)
 
+        NativeLibrary.setSnapshotRestoreEnabled(KidMode.isEnabled)
+        if (!KidMode.isEnabled) {
+            // It would be outdated when kid mode is turned on again
+            NativeLibrary.deleteSnapshot(game.titleId)
+        }
+
         // So this fragment doesn't restart on configuration changes; i.e. rotation.
         retainInstance = true
         emulationState = EmulationState(launchPath)
@@ -433,7 +439,7 @@ class EmulationFragment :
                         .setTitle(R.string.emulation_close_game)
                         .setMessage(R.string.emulation_close_game_message)
                         .setPositiveButton(android.R.string.ok) { _: DialogInterface?, _: Int ->
-                            EmulationLifecycleUtil.closeGame()
+                            closeGame()
                         }
                         .setNegativeButton(android.R.string.cancel) { _: DialogInterface?, _: Int ->
                             emulationState.unpause()
@@ -586,9 +592,24 @@ class EmulationFragment :
 
         override fun turnOffKidMode() = switchKidMode(false)
 
-        override fun startGameOver() = emulationActivity.launchGame()
+        override fun startGameOver() {
+            NativeLibrary.deleteSnapshot(game.titleId)
+            emulationActivity.launchGame()
+        }
 
-        override fun exitGame() = EmulationLifecycleUtil.closeGame()
+        override fun exitGame() = closeGame()
+    }
+
+    /** In kid mode, games continue where they were left. */
+    private fun takeSnapshot() {
+        if (kidControls != null) {
+            NativeLibrary.requestSnapshot()
+        }
+    }
+
+    private fun closeGame() {
+        takeSnapshot()
+        EmulationLifecycleUtil.closeGame()
     }
 
     private fun togglePause() {
@@ -630,6 +651,9 @@ class EmulationFragment :
     override fun onPause() {
         kidControls?.release()
         if (NativeLibrary.isRunning()) {
+            if (!requireActivity().isChangingConfigurations) {
+                takeSnapshot()
+            }
             emulationState.pause()
         }
         super.onPause()

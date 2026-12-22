@@ -8,6 +8,9 @@
 #include <sstream>
 #include <cryptopp/hex.h>
 #include <fmt/ranges.h>
+#ifdef ANDROID
+#include "common/android_utils.h"
+#endif
 #include "common/archives.h"
 #include "common/file_util.h"
 #include "common/logging/log.h"
@@ -49,6 +52,17 @@ static std::string GetSaveStatePath(u64 program_id, u64 movie_id, u32 slot) {
         return fmt::format("{}{:016X}.{:02d}.cst",
                            FileUtil::GetUserPath(FileUtil::UserPath::StatesDir), program_id, slot);
     }
+}
+
+/// Moves a file over another one, which doesn't have to exist.
+static bool ReplaceFile(const std::string& source, const std::string& destination) {
+#if defined(ANDROID) && !defined(HAVE_LIBRETRO_VFS)
+    if (!AndroidUtils::CanUseRawFS()) {
+        // The storage access framework picks another name if there is a file already.
+        FileUtil::Delete(destination);
+    }
+#endif
+    return FileUtil::Rename(source, destination);
 }
 
 static bool ValidateSaveState(const CSTHeader& header, SaveStateInfo& info, u64 program_id,
@@ -147,6 +161,19 @@ SaveStateInfo GetSaveStateInfo(u64 program_id, u64 movie_id, u32 slot) {
     return info;
 }
 
+bool MoveSaveState(u64 program_id, u64 movie_id, u32 from, u32 to) {
+    const auto source = GetSaveStatePath(program_id, movie_id, from);
+    return FileUtil::Exists(source) &&
+           ReplaceFile(source, GetSaveStatePath(program_id, movie_id, to));
+}
+
+void DeleteSaveState(u64 program_id, u64 movie_id, u32 slot) {
+    const auto path = GetSaveStatePath(program_id, movie_id, slot);
+    if (FileUtil::Exists(path)) {
+        FileUtil::Delete(path);
+    }
+}
+
 void System::SaveState(u32 slot) const {
     if (app_loader) {
         if (!app_loader->SupportsSaveStates()) {
@@ -155,24 +182,10 @@ void System::SaveState(u32 slot) const {
         }
     }
 
-    std::ostringstream sstream{std::ios_base::binary};
-    // Serialize
-    oarchive oa{sstream};
-    oa&* this;
-
-    const std::string str{std::move(sstream).str()};
-    const auto data = std::span<const u8>{reinterpret_cast<const u8*>(str.data()), str.size()};
-    auto buffer = Common::Compression::CompressDataZSTDDefault(data);
-
     const u64 movie_id = movie.GetCurrentMovieID();
     const auto path = GetSaveStatePath(title_id, movie_id, slot);
     if (!FileUtil::CreateFullPath(path)) {
         throw std::runtime_error("Could not create path " + path);
-    }
-
-    FileUtil::IOFile file(path, "wb");
-    if (!file) {
-        throw std::runtime_error("Could not open file " + path);
     }
 
     CSTHeader header{};
@@ -190,8 +203,39 @@ void System::SaveState(u32 slot) const {
     std::memcpy(header.build_name.data(), build_fullname.c_str(),
                 std::min(build_fullname.length(), sizeof(header.build_name) - 1));
 
-    if (file.WriteBytes(&header, sizeof(header)) != sizeof(header) ||
-        file.WriteBytes(buffer.data(), buffer.size()) != buffer.size()) {
+    // Only replace the previous state once this one is complete.
+    const std::string temporary_path = path + ".tmp";
+    try {
+        FileUtil::IOFile file(temporary_path, "wb");
+        if (!file) {
+            throw std::runtime_error("Could not open file " + temporary_path);
+        }
+        if (file.WriteBytes(&header, sizeof(header)) != sizeof(header)) {
+            throw std::runtime_error("Could not write to file " + temporary_path);
+        }
+
+        // Compress while serializing, as the whole state takes a lot of memory. The state is mostly
+        // zeroes and the emulation is halted meanwhile, so favor speed over size.
+        constexpr s32 compression_level = 1;
+        Common::Compression::ZstdOutputStreambuf buffer{
+            [&file](std::span<const u8> data) {
+                return file.WriteBytes(data.data(), data.size()) == data.size();
+            },
+            compression_level};
+        {
+            std::ostream stream{&buffer};
+            oarchive oa{stream};
+            oa&* this;
+        }
+        if (!buffer.Finish() || !file.Flush()) {
+            throw std::runtime_error("Could not write to file " + temporary_path);
+        }
+    } catch (...) {
+        FileUtil::Delete(temporary_path);
+        throw;
+    }
+
+    if (!ReplaceFile(temporary_path, path)) {
         throw std::runtime_error("Could not write to file " + path);
     }
 }

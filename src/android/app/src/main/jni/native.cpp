@@ -102,6 +102,15 @@ jlong ptm_current_title_id = std::numeric_limits<jlong>::max(); // Arbitrary def
 std::atomic<bool> stop_run{true};
 std::atomic<bool> pause_emulation{false};
 
+// Snapshots let a game continue where it was left. snapshot_mutex guards the state of the current
+// request, which snapshot_cv signals.
+std::mutex snapshot_mutex;
+std::condition_variable snapshot_cv;
+bool snapshot_settled{};
+std::atomic<bool> snapshot_requested{false};
+std::atomic<bool> snapshot_restore_enabled{false};
+std::atomic<bool> is_looping{false};
+
 std::mutex paused_mutex;
 std::mutex running_mutex;
 std::condition_variable running_cv;
@@ -233,6 +242,87 @@ static void WaitForEmulationSurfaces(std::unique_lock<std::recursive_mutex>& sur
     surface_cv.wait_for(surface_lock, std::chrono::seconds(2),
                         [] { return s_secondary_surface != nullptr; });
     surface_cv.wait(surface_lock, [] { return s_surface != nullptr; });
+}
+
+static u64 GetProgramId(Core::System& system) {
+    u64 program_id{};
+    if (system.GetAppLoader().ReadProgramId(program_id) != Loader::ResultStatus::Success) {
+        return 0;
+    }
+    return program_id;
+}
+
+/// Saves where the player is. Failing is fine, as the game then starts normally the next time.
+static Core::System::ResultStatus TakeSnapshot(Core::System& system) {
+    using namespace std::chrono_literals;
+
+    // From here on nothing is drawn anymore, so the surfaces may go away
+    const auto settle = [] {
+        std::scoped_lock lock{snapshot_mutex};
+        snapshot_settled = true;
+        snapshot_cv.notify_all();
+    };
+
+    // States can't be saved in the middle of e.g. a file access
+    const auto deadline = std::chrono::steady_clock::now() + 1s;
+    while (system.Kernel().AreAsyncOperationsPending()) {
+        const auto result = system.RunLoop();
+        if (result != Core::System::ResultStatus::Success ||
+            std::chrono::steady_clock::now() > deadline) {
+            LOG_WARNING(Frontend, "The game is too busy to take a snapshot");
+            settle();
+            return result;
+        }
+    }
+    settle();
+
+    if (GetProgramId(system) == 0) {
+        return Core::System::ResultStatus::Success; // Homebrew can't be told apart
+    }
+
+    system.DSP().SetOutputPaused(true);
+    SCOPE_EXIT({ system.DSP().SetOutputPaused(false); });
+    try {
+        system.SaveState(Core::SnapshotSlot);
+        LOG_INFO(Frontend, "Snapshot taken");
+    } catch (const std::exception& e) {
+        LOG_ERROR(Frontend, "Could not take a snapshot: {}", e.what());
+    }
+    return Core::System::ResultStatus::Success;
+}
+
+/// Continues from the snapshot of the game, if there is any. Returns whether it did.
+static bool RestoreSnapshot(Core::System& system, u64 program_id) {
+    if (!snapshot_restore_enabled || program_id == 0) {
+        return false;
+    }
+
+    // Moved away while loading it, so that a snapshot that crashes can't do so again.
+    const u64 movie_id = system.Movie().GetCurrentMovieID();
+    if (!Core::MoveSaveState(program_id, movie_id, Core::SnapshotSlot, Core::SnapshotRestoreSlot)) {
+        return false;
+    }
+    SCOPE_EXIT({ Core::DeleteSaveState(program_id, movie_id, Core::SnapshotRestoreSlot); });
+
+    const auto info = Core::GetSaveStateInfo(program_id, movie_id, Core::SnapshotRestoreSlot);
+    if (info.slot != Core::SnapshotRestoreSlot ||
+        info.status != Core::SaveStateInfo::ValidationStatus::OK) {
+        LOG_WARNING(Frontend, "Ignoring a snapshot from another version");
+        return false;
+    }
+
+    try {
+        system.LoadState(Core::SnapshotRestoreSlot);
+        LOG_INFO(Frontend, "Snapshot restored");
+        // Still needed in case the app gets closed before the game goes on
+        Core::MoveSaveState(program_id, movie_id, Core::SnapshotRestoreSlot, Core::SnapshotSlot);
+        return true;
+    } catch (const std::exception& e) {
+        LOG_ERROR(Frontend, "Could not restore the snapshot: {}", e.what());
+        // The system may be in any state now
+        system.Reset();
+        return false;
+    }
 }
 
 static Core::System::ResultStatus RunCitra(const std::string& filepath) {
@@ -380,18 +470,29 @@ static Core::System::ResultStatus RunCitra(const std::string& filepath) {
 
     stop_run = false;
     pause_emulation = false;
+    snapshot_requested = false;
+
+    SCOPE_EXIT({ TryShutdown(); });
 
     LoadDiskCacheProgress(VideoCore::LoadCallbackStage::Prepare, 0, 0, "");
+
+    const bool is_restored = RestoreSnapshot(system, program_id);
+    if (!system.IsPoweredOn()) {
+        return Core::System::ResultStatus::ErrorSystemMode;
+    }
 
     system.GPU().ApplyPerProgramSettings(program_id);
 
     std::unique_ptr<Frontend::GraphicsContext> cpu_context;
-    system.GPU().Renderer().Rasterizer()->LoadDefaultDiskResources(stop_run,
-                                                                   &LoadDiskCacheProgress);
+    auto* rasterizer = system.GPU().Renderer().Rasterizer();
+    if (is_restored) {
+        // Loading the state has usually done this already
+        rasterizer->SwitchDiskResources(program_id);
+    } else {
+        rasterizer->LoadDefaultDiskResources(stop_run, &LoadDiskCacheProgress);
+    }
 
     LoadDiskCacheProgress(VideoCore::LoadCallbackStage::Complete, 0, 0, "");
-
-    SCOPE_EXIT({ TryShutdown(); });
 
     if (opengl_windows) {
         present_thread = std::jthread(PresentLoop);
@@ -400,8 +501,29 @@ static Core::System::ResultStatus RunCitra(const std::string& filepath) {
     system.RegisterCoreLoopThreadId();
 
     // Start running emulation
-    while (!stop_run) {
+    bool has_snapshot = is_restored;
+    is_looping = true;
+    SCOPE_EXIT({ is_looping = false; });
+    while (true) {
+        // Goes first, so that a snapshot requested right before stopping is still taken
+        if (snapshot_requested.exchange(false)) {
+            const auto result = TakeSnapshot(system);
+            if (result == Core::System::ResultStatus::ShutdownRequested) {
+                return result;
+            }
+            has_snapshot = true;
+        }
+        if (stop_run) {
+            break;
+        }
         if (!pause_emulation) {
+            if (has_snapshot) {
+                // The player moves on from here. An old snapshot must not come back later, as it
+                // would undo what the game has saved since.
+                Core::DeleteSaveState(GetProgramId(system), system.Movie().GetCurrentMovieID(),
+                                      Core::SnapshotSlot);
+                has_snapshot = false;
+            }
             const auto result = system.RunLoop();
             if (result == Core::System::ResultStatus::Success) {
                 continue;
@@ -426,7 +548,8 @@ static Core::System::ResultStatus RunCitra(const std::string& filepath) {
             system.DSP().SetOutputPaused(true);
             {
                 std::unique_lock pause_lock{paused_mutex};
-                running_cv.wait(pause_lock, [] { return !pause_emulation || stop_run; });
+                running_cv.wait(pause_lock,
+                                [] { return !pause_emulation || stop_run || snapshot_requested; });
             }
             system.DSP().SetOutputPaused(false);
             window->PollEvents();
@@ -599,8 +722,8 @@ void Java_org_citra_citra_1emu_NativeLibrary_swapScreens([[maybe_unused]] JNIEnv
     Camera::NDK::g_rotation = rotation;
 }
 
-/// Returns {visible, left, top, right, bottom} for the top and then the bottom screen, or null if this
-/// can't be told right now.
+/// Returns {visible, left, top, right, bottom} for the top and then the bottom screen, or null if
+/// this can't be told right now.
 jintArray Java_org_citra_citra_1emu_NativeLibrary_getScreenLayout(JNIEnv* env,
                                                                   [[maybe_unused]] jobject obj) {
     // Don't block the UI thread, the lock is held for long while a game boots.
@@ -1269,6 +1392,40 @@ void Java_org_citra_citra_1emu_NativeLibrary_saveState([[maybe_unused]] JNIEnv* 
 void Java_org_citra_citra_1emu_NativeLibrary_loadState([[maybe_unused]] JNIEnv* env,
                                                        [[maybe_unused]] jobject obj, jint slot) {
     Core::System::GetInstance().SendSignal(Core::System::Signal::Load, slot);
+}
+
+/// Asks the emulation thread to save where the player is, and waits until the game has come to a
+/// halt for that. The saving itself goes on in the background.
+void Java_org_citra_citra_1emu_NativeLibrary_requestSnapshot([[maybe_unused]] JNIEnv* env,
+                                                             [[maybe_unused]] jobject obj) {
+    if (stop_run) {
+        return;
+    }
+
+    std::unique_lock lock{snapshot_mutex};
+    snapshot_settled = false;
+    {
+        std::scoped_lock pause_lock{paused_mutex};
+        snapshot_requested = true;
+    }
+    running_cv.notify_all();
+    if (!is_looping) {
+        return; // Still loading, the snapshot is taken once that's done
+    }
+    snapshot_cv.wait_for(lock, std::chrono::milliseconds(1500), [] { return snapshot_settled; });
+}
+
+/// Sets whether games continue from their last snapshot when they are started.
+void Java_org_citra_citra_1emu_NativeLibrary_setSnapshotRestoreEnabled([[maybe_unused]] JNIEnv* env,
+                                                                       [[maybe_unused]] jobject obj,
+                                                                       jboolean enabled) {
+    snapshot_restore_enabled = enabled;
+}
+
+void Java_org_citra_citra_1emu_NativeLibrary_deleteSnapshot([[maybe_unused]] JNIEnv* env,
+                                                            [[maybe_unused]] jobject obj,
+                                                            jlong title_id) {
+    Core::DeleteSaveState(static_cast<u64>(title_id), 0, Core::SnapshotSlot);
 }
 
 void Java_org_citra_citra_1emu_NativeLibrary_logDeviceInfo([[maybe_unused]] JNIEnv* env,

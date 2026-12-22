@@ -671,6 +671,17 @@ object NativeLibrary {
 
     external fun saveState(slot: Int)
 
+    /**
+     * Saves where the player is, to continue from there the next time the game is started. Returns
+     * as soon as the game has come to a halt, while the saving goes on in the background.
+     */
+    external fun requestSnapshot()
+
+    /** Sets whether games continue from their last snapshot when they are started. */
+    external fun setSnapshotRestoreEnabled(enabled: Boolean)
+
+    external fun deleteSnapshot(titleId: Long)
+
     fun loadStateIfAvailable(slot: Int): Boolean {
         var available = false
         getSavestateInfo()?.forEach {

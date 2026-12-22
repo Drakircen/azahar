@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <span>
 #include <streambuf>
@@ -89,6 +90,41 @@ private:
     std::vector<char> buffer;
     /// Byte offset of buffer[0] in the decompressed stream.
     std::size_t buffer_position = 0;
+};
+
+/**
+ * Stream buffer that compresses everything written to it into a single ZSTD frame and hands the
+ * compressed data over in small pieces, avoiding holding either in memory as a whole.
+ */
+class ZstdOutputStreambuf final : public std::streambuf {
+public:
+    /// Receives compressed data, returns false if it could not be stored.
+    using Sink = std::function<bool(std::span<const u8>)>;
+
+    explicit ZstdOutputStreambuf(Sink sink, s32 compression_level);
+    ~ZstdOutputStreambuf() override;
+
+    ZstdOutputStreambuf(const ZstdOutputStreambuf&) = delete;
+    ZstdOutputStreambuf& operator=(const ZstdOutputStreambuf&) = delete;
+
+    /// Writes the end of the frame. The data is incomplete unless this gets called and succeeds.
+    [[nodiscard]] bool Finish();
+
+protected:
+    int_type overflow(int_type character) override;
+
+private:
+    static constexpr std::size_t block_size = 1 << 20;
+
+    /// Compresses the buffered data.
+    bool Compress(bool is_last);
+
+    struct Stream;
+    std::unique_ptr<Stream> stream;
+    Sink sink;
+    std::vector<char> buffer;
+    std::vector<u8> output;
+    bool failed = false;
 };
 
 } // namespace Common::Compression

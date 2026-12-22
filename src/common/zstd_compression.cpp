@@ -157,6 +157,66 @@ ZstdInputStreambuf::pos_type ZstdInputStreambuf::seekpos(pos_type position,
     return position;
 }
 
+struct ZstdOutputStreambuf::Stream {
+    ZSTD_CCtx* context = ZSTD_createCCtx();
+
+    ~Stream() {
+        ZSTD_freeCCtx(context);
+    }
+};
+
+ZstdOutputStreambuf::ZstdOutputStreambuf(Sink sink_, s32 compression_level)
+    : stream{std::make_unique<Stream>()}, sink{std::move(sink_)}, buffer(block_size),
+      output(ZSTD_CStreamOutSize()) {
+    ZSTD_CCtx_setParameter(stream->context, ZSTD_c_compressionLevel, compression_level);
+    setp(buffer.data(), buffer.data() + buffer.size());
+}
+
+ZstdOutputStreambuf::~ZstdOutputStreambuf() = default;
+
+bool ZstdOutputStreambuf::Finish() {
+    return Compress(true);
+}
+
+ZstdOutputStreambuf::int_type ZstdOutputStreambuf::overflow(int_type character) {
+    if (!Compress(false)) {
+        return traits_type::eof();
+    }
+    if (!traits_type::eq_int_type(character, traits_type::eof())) {
+        *pptr() = traits_type::to_char_type(character);
+        pbump(1);
+    }
+    return traits_type::not_eof(character);
+}
+
+bool ZstdOutputStreambuf::Compress(bool is_last) {
+    if (failed) {
+        return false;
+    }
+
+    ZSTD_inBuffer in{pbase(), static_cast<std::size_t>(pptr() - pbase()), 0};
+    bool is_done = false;
+    while (!is_done) {
+        ZSTD_outBuffer out{output.data(), output.size(), 0};
+        const std::size_t remaining = ZSTD_compressStream2(stream->context, &out, &in,
+                                                           is_last ? ZSTD_e_end : ZSTD_e_continue);
+        if (ZSTD_isError(remaining)) {
+            LOG_ERROR(Common, "Error compressing ZSTD data: {} ({})", ZSTD_getErrorName(remaining),
+                      remaining);
+            failed = true;
+            return false;
+        }
+        if (out.pos > 0 && !sink(std::span<const u8>{output.data(), out.pos})) {
+            failed = true;
+            return false;
+        }
+        is_done = is_last ? remaining == 0 : in.pos == in.size;
+    }
+
+    setp(buffer.data(), buffer.data() + buffer.size());
+    return true;
+}
+
 } // namespace Common::Compression
 
 namespace FileUtil {
